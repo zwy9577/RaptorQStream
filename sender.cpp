@@ -64,32 +64,41 @@ void Sender::stop() {
       return;
   }
   
+  std::cout << "Sender::stop() 开始" << std::endl;
   running_ = false;
   
-  // 停止所有编码队列
+  // 1. 先停止所有编码队列（让线程不再处理新任务）
+  std::cout << "Sender: 停止编码队列..." << std::endl;
   for (auto& queue : event_queues_) {
     if (queue) {
         queue->Stop();
     }
   }
   
-  // 停止所有编码 EventLoop
-  for (auto& loop : event_loops_) {
-    if (loop) {
-        loop->Stop(true);
+  // 2. 停止所有编码 EventLoop（让 Run() 返回）
+  std::cout << "Sender: 停止 EventLoop..." << std::endl;
+  for (size_t i = 0; i < event_loops_.size(); i++) {
+    if (event_loops_[i]) {
+        event_loops_[i]->Stop(true);
     }
   }
-    
-  // 停止接收
+  
+  // 3. 等待编码线程结束
+  std::cout << "Sender: 等待编码线程..." << std::endl;
+  for (size_t i = 0; i < worker_threads_.size(); i++) {
+    if (worker_threads_[i].joinable()) {
+        std::cout << "Sender: join 线程 " << i << "..." << std::endl;
+        worker_threads_[i].join();
+    }
+  }
+  std::cout << "Sender: 所有编码线程已停止" << std::endl;
+  
+  // 4. 停止接收
+  std::cout << "Sender: 停止接收..." << std::endl;
   client_.stopReceiving();
   
-  // 等待所有编码线程结束
-  for (auto& thread : worker_threads_) {
-    if (thread.joinable()) {
-        thread.join();
-    }
-  }
-  
+  // 5. 清理
+  std::cout << "Sender: 清理资源..." << std::endl;
   worker_threads_.clear();
   event_queues_.clear();
   

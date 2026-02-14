@@ -1,21 +1,4 @@
-# Makefile for RaptorQStream Demo
-#
-# 模块结构:
-#   av_codec/   - 音视频编解码 + 基础网络传输
-#   pack/       - RaptorQ FEC 编码
-#   network/    - 网络传输
-#   event_base/ - 事件循环
-#
-# Demo:
-#   基础版本 (无FEC):
-#     sender_demo      - 基础数据发送
-#     receiver_demo    - 基础数据接收
-#     av_codec/av_sender_demo   - 基础音视频发送
-#     av_codec/av_receiver_demo - 基础音视频接收
-#
-#   带FEC版本:
-#     av_sender_demo   - 音视频 + RaptorQ FEC 发送
-#     av_receiver_demo - 音视频 + RaptorQ FEC 接收
+# Makefile for Sender and Receiver Demo
 
 # 编译器和标志
 CXX = g++
@@ -32,10 +15,11 @@ INCLUDES += -I$(LIBEVENT_PREFIX)/include
 LDFLAGS += -L$(LIBEVENT_PREFIX)/lib
 LIBS += -levent -levent_core
 
-# FFmpeg 配置
+# FFmpeg 配置（用于音视频模块）
 FFMPEG_CFLAGS := $(shell pkg-config --cflags libavcodec libavformat libswscale libswresample libavutil 2>/dev/null)
 FFMPEG_LIBS := $(shell pkg-config --libs libavcodec libavformat libswscale libswresample libavutil 2>/dev/null)
 
+# 如果 pkg-config 失败，尝试使用 Homebrew 路径
 ifeq ($(FFMPEG_LIBS),)
     FFMPEG_PREFIX := $(shell brew --prefix ffmpeg 2>/dev/null || echo "/usr/local")
     FFMPEG_CFLAGS = -I$(FFMPEG_PREFIX)/include
@@ -45,50 +29,59 @@ endif
 # 构建目录
 BUILD_DIR = build
 
-# 子模块
+# 源文件
+SENDER_SRC = sender_demo.cpp sender.cpp send_center.cpp
+RECEIVER_SRC = receiver_demo.cpp receiver.cpp receiver_center.cpp
+AV_SENDER_SRC = av_sender_demo.cpp sender.cpp send_center.cpp
+AV_RECEIVER_SRC = av_receiver_demo.cpp receiver.cpp receiver_center.cpp
+STREAM_SENDER_SRC = stream_sender_demo.cpp sender.cpp send_center.cpp
+STREAM_RECEIVER_SRC = stream_receiver_demo.cpp receiver.cpp receiver_center.cpp
+
 NETWORK_OBJS = network/build/network_server.o network/build/network_client.o
 EVENT_OBJS = event_base/build/event_loop.o
 PACK_LIB = pack/build/librqpack.a
 AV_CODEC_LIB = av_codec/build/libavcodec_module.a
+STREAM_LIB = av_codec/build/libstream.a
 
-# 基础 Demo 源文件
-SENDER_SRC = sender_demo.cpp sender.cpp send_center.cpp
-RECEIVER_SRC = receiver_demo.cpp receiver.cpp receiver_center.cpp
+# SDL2 配置
+SDL2_CFLAGS := $(shell pkg-config --cflags sdl2 2>/dev/null)
+SDL2_LIBS := $(shell pkg-config --libs sdl2 2>/dev/null)
 
-# 带FEC的音视频 Demo 源文件
-AV_SENDER_SRC = av_sender_demo.cpp sender.cpp send_center.cpp
-AV_RECEIVER_SRC = av_receiver_demo.cpp receiver.cpp receiver_center.cpp
+ifeq ($(SDL2_LIBS),)
+    SDL2_PREFIX := $(shell brew --prefix sdl2 2>/dev/null || echo "/usr/local")
+    SDL2_CFLAGS = -I$(SDL2_PREFIX)/include
+    SDL2_LIBS = -L$(SDL2_PREFIX)/lib -lSDL2
+endif
 
 # 目标文件
 SENDER_OBJS = $(addprefix $(BUILD_DIR)/, $(SENDER_SRC:.cpp=.o))
 RECEIVER_OBJS = $(addprefix $(BUILD_DIR)/, $(RECEIVER_SRC:.cpp=.o))
 AV_SENDER_OBJS = $(addprefix $(BUILD_DIR)/, $(AV_SENDER_SRC:.cpp=.o))
 AV_RECEIVER_OBJS = $(addprefix $(BUILD_DIR)/, $(AV_RECEIVER_SRC:.cpp=.o))
+STREAM_SENDER_OBJS = $(addprefix $(BUILD_DIR)/, $(STREAM_SENDER_SRC:.cpp=.o))
+STREAM_RECEIVER_OBJS = $(addprefix $(BUILD_DIR)/, $(STREAM_RECEIVER_SRC:.cpp=.o))
 
 # 可执行文件
 SENDER_EXE = $(BUILD_DIR)/sender_demo
 RECEIVER_EXE = $(BUILD_DIR)/receiver_demo
 AV_SENDER_EXE = $(BUILD_DIR)/av_sender_demo
 AV_RECEIVER_EXE = $(BUILD_DIR)/av_receiver_demo
+STREAM_SENDER_EXE = $(BUILD_DIR)/stream_sender_demo
+STREAM_RECEIVER_EXE = $(BUILD_DIR)/stream_receiver_demo
 
-# ============================================================================
-# 目标
-# ============================================================================
-
+# 默认目标
 .PHONY: all
 all: check-deps $(BUILD_DIR) $(SENDER_EXE) $(RECEIVER_EXE)
 	@echo ""
 	@echo "=========================================="
-	@echo "基础版本编译完成！"
-	@echo "  发送端: $(SENDER_EXE)"
-	@echo "  接收端: $(RECEIVER_EXE)"
+	@echo "编译完成！"
+	@echo "发送端: $(SENDER_EXE)"
+	@echo "接收端: $(RECEIVER_EXE)"
 	@echo "=========================================="
 	@echo ""
-	@echo "其他目标:"
-	@echo "  make av      - 编译带FEC的音视频版本"
-	@echo "  make av-base - 编译基础音视频版本(无FEC)"
+	@echo "提示: 使用 'make av' 编译音视频版本"
 
-# 带FEC的音视频版本
+# 音视频版本目标
 .PHONY: av
 av: check-deps check-ffmpeg $(BUILD_DIR) build-av-codec $(AV_SENDER_EXE) $(AV_RECEIVER_EXE)
 	@echo ""
@@ -98,61 +91,73 @@ av: check-deps check-ffmpeg $(BUILD_DIR) build-av-codec $(AV_SENDER_EXE) $(AV_RE
 	@echo "  接收端: $(AV_RECEIVER_EXE)"
 	@echo "=========================================="
 
-# 基础音视频版本（无FEC，在av_codec目录中）
-.PHONY: av-base
-av-base:
-	@echo "编译基础音视频版本（无FEC）..."
-	@$(MAKE) -C av_codec demo
+# 视频流版本目标（实时采集 + 显示）
+.PHONY: stream
+stream: check-deps check-ffmpeg check-sdl2 $(BUILD_DIR) build-stream-lib $(STREAM_SENDER_EXE) $(STREAM_RECEIVER_EXE)
 	@echo ""
 	@echo "=========================================="
-	@echo "基础音视频版本编译完成（无FEC）！"
-	@echo "  发送端: av_codec/build/av_sender_demo"
-	@echo "  接收端: av_codec/build/av_receiver_demo"
+	@echo "视频流版本编译完成（带 RaptorQ FEC）！"
+	@echo "  发送端: $(STREAM_SENDER_EXE)"
+	@echo "  接收端: $(STREAM_RECEIVER_EXE)"
+	@echo "=========================================="
+	@echo ""
+	@echo "用法:"
+	@echo "  接收端: $(STREAM_RECEIVER_EXE) <端口>"
+	@echo "  发送端: $(STREAM_SENDER_EXE) <地址> <端口> [-c|-s|-u <url>]"
+	@echo "    -c  摄像头（默认）"
+	@echo "    -s  屏幕采集"
+	@echo "    -u  URL 输入"
 	@echo "=========================================="
 
-# 编译所有版本
+# 构建所有版本
 .PHONY: all-versions
-all-versions: all av av-base
+all-versions: all av
 	@echo ""
 	@echo "=========================================="
 	@echo "所有版本编译完成！"
 	@echo "=========================================="
 
+# 创建构建目录
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
 
-# ============================================================================
-# 基础版本链接
-# ============================================================================
-
+# 编译 sender_demo
 $(SENDER_EXE): $(SENDER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB)
 	@echo "链接发送端..."
 	$(CXX) $(CXXFLAGS) -o $@ $(SENDER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(LDFLAGS) $(LIBS)
 	@echo "✓ 发送端编译完成: $@"
 
+# 编译 receiver_demo
 $(RECEIVER_EXE): $(RECEIVER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB)
 	@echo "链接接收端..."
 	$(CXX) $(CXXFLAGS) -o $@ $(RECEIVER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(LDFLAGS) $(LIBS)
 	@echo "✓ 接收端编译完成: $@"
 
-# ============================================================================
-# 带FEC音视频版本链接
-# ============================================================================
-
+# 编译 av_sender_demo
 $(AV_SENDER_EXE): $(AV_SENDER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(AV_CODEC_LIB)
-	@echo "链接音视频发送端（带FEC）..."
+	@echo "链接音视频发送端..."
 	$(CXX) $(CXXFLAGS) -o $@ $(AV_SENDER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(AV_CODEC_LIB) $(LDFLAGS) $(LIBS) $(FFMPEG_LIBS)
 	@echo "✓ 音视频发送端编译完成: $@"
 
+# 编译 av_receiver_demo
 $(AV_RECEIVER_EXE): $(AV_RECEIVER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(AV_CODEC_LIB)
-	@echo "链接音视频接收端（带FEC）..."
+	@echo "链接音视频接收端..."
 	$(CXX) $(CXXFLAGS) -o $@ $(AV_RECEIVER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(AV_CODEC_LIB) $(LDFLAGS) $(LIBS) $(FFMPEG_LIBS)
 	@echo "✓ 音视频接收端编译完成: $@"
 
-# ============================================================================
-# 编译规则
-# ============================================================================
+# 编译 stream_sender_demo
+$(STREAM_SENDER_EXE): $(STREAM_SENDER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(STREAM_LIB)
+	@echo "链接视频流发送端..."
+	$(CXX) $(CXXFLAGS) -o $@ $(STREAM_SENDER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(STREAM_LIB) $(LDFLAGS) $(LIBS) $(FFMPEG_LIBS) -lavdevice
+	@echo "✓ 视频流发送端编译完成: $@"
 
+# 编译 stream_receiver_demo
+$(STREAM_RECEIVER_EXE): $(STREAM_RECEIVER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(STREAM_LIB)
+	@echo "链接视频流接收端..."
+	$(CXX) $(CXXFLAGS) -o $@ $(STREAM_RECEIVER_OBJS) $(NETWORK_OBJS) $(EVENT_OBJS) $(PACK_LIB) $(STREAM_LIB) $(LDFLAGS) $(LIBS) $(FFMPEG_LIBS) -lavdevice $(SDL2_LIBS)
+	@echo "✓ 视频流接收端编译完成: $@"
+
+# 编译 sender 相关对象文件
 $(BUILD_DIR)/sender.o: sender.cpp sender.h common.h
 	@echo "编译 sender.cpp..."
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
@@ -165,6 +170,7 @@ $(BUILD_DIR)/sender_demo.o: sender_demo.cpp send_center.h
 	@echo "编译 sender_demo.cpp..."
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
+# 编译 receiver 相关对象文件
 $(BUILD_DIR)/receiver.o: receiver.cpp receiver.h common.h
 	@echo "编译 receiver.cpp..."
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
@@ -177,6 +183,7 @@ $(BUILD_DIR)/receiver_demo.o: receiver_demo.cpp receiver_center.h
 	@echo "编译 receiver_demo.cpp..."
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
+# 编译音视频版本对象文件
 $(BUILD_DIR)/av_sender_demo.o: av_sender_demo.cpp send_center.h av_codec/av_codec.h
 	@echo "编译 av_sender_demo.cpp..."
 	$(CXX) $(CXXFLAGS) $(INCLUDES) $(FFMPEG_CFLAGS) -c $< -o $@
@@ -185,15 +192,28 @@ $(BUILD_DIR)/av_receiver_demo.o: av_receiver_demo.cpp receiver_center.h av_codec
 	@echo "编译 av_receiver_demo.cpp..."
 	$(CXX) $(CXXFLAGS) $(INCLUDES) $(FFMPEG_CFLAGS) -c $< -o $@
 
-# ============================================================================
-# 子模块构建
-# ============================================================================
+# 编译视频流版本对象文件
+$(BUILD_DIR)/stream_sender_demo.o: stream_sender_demo.cpp send_center.h av_codec/stream_source.h
+	@echo "编译 stream_sender_demo.cpp..."
+	$(CXX) $(CXXFLAGS) $(INCLUDES) $(FFMPEG_CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/stream_receiver_demo.o: stream_receiver_demo.cpp receiver_center.h av_codec/stream_display.h
+	@echo "编译 stream_receiver_demo.cpp..."
+	$(CXX) $(CXXFLAGS) $(INCLUDES) $(FFMPEG_CFLAGS) $(SDL2_CFLAGS) -c $< -o $@
+
+# 构建 av_codec 模块
 .PHONY: build-av-codec
 build-av-codec:
 	@echo "构建 av_codec 模块..."
 	@$(MAKE) -C av_codec all
 
+# 构建流处理库
+.PHONY: build-stream-lib
+build-stream-lib: build-av-codec
+	@echo "构建流处理库..."
+	@$(MAKE) -C av_codec stream-lib
+
+# 检查依赖并构建子模块
 .PHONY: check-deps
 check-deps:
 	@echo "检查依赖..."
@@ -206,6 +226,7 @@ check-deps:
 	@$(MAKE) -C network all
 	@$(MAKE) -C pack all
 
+# 检查 FFmpeg 依赖
 .PHONY: check-ffmpeg
 check-ffmpeg:
 	@echo "检查 FFmpeg 依赖..."
@@ -214,6 +235,16 @@ check-ffmpeg:
 		{ echo "错误: 未找到 FFmpeg (尝试: brew install ffmpeg)"; exit 1; }
 	@echo "✓ FFmpeg 检查通过"
 
+# 检查 SDL2 依赖
+.PHONY: check-sdl2
+check-sdl2:
+	@echo "检查 SDL2 依赖..."
+	@pkg-config --exists sdl2 2>/dev/null || \
+		(test -d "$$(brew --prefix sdl2 2>/dev/null)/include" 2>/dev/null) || \
+		{ echo "错误: 未找到 SDL2 (尝试: brew install sdl2)"; exit 1; }
+	@echo "✓ SDL2 检查通过"
+
+# 强制重新构建子模块
 .PHONY: rebuild-deps
 rebuild-deps:
 	@echo "重新构建所有子模块..."
@@ -223,16 +254,14 @@ rebuild-deps:
 	@$(MAKE) -C av_codec clean && $(MAKE) -C av_codec all
 	@echo "✓ 子模块重新构建完成"
 
-# ============================================================================
 # 清理
-# ============================================================================
-
 .PHONY: clean
 clean:
 	@echo "清理构建文件..."
 	rm -rf $(BUILD_DIR)
 	@echo "✓ 清理完成"
 
+# 深度清理（包括子模块）
 .PHONY: distclean
 distclean: clean
 	@echo "清理所有子模块..."
@@ -242,100 +271,82 @@ distclean: clean
 	@$(MAKE) -C av_codec clean 2>/dev/null || true
 	@echo "✓ 深度清理完成"
 
-# ============================================================================
-# 运行
-# ============================================================================
-
-.PHONY: run-sender run-receiver
+# 运行发送端
+.PHONY: run-sender
 run-sender: $(SENDER_EXE)
+	@echo "运行发送端..."
 	$(SENDER_EXE) 127.0.0.1 9000
 
+# 运行接收端
+.PHONY: run-receiver
 run-receiver: $(RECEIVER_EXE)
+	@echo "运行接收端..."
 	$(RECEIVER_EXE) 9000
 
-.PHONY: run-av-sender run-av-receiver
-run-av-sender: av
+# 运行音视频发送端
+.PHONY: run-av-sender
+run-av-sender: $(AV_SENDER_EXE)
 	@echo "用法: $(AV_SENDER_EXE) <媒体文件> <服务器地址> <端口>"
 	@echo "示例: $(AV_SENDER_EXE) video.mp4 127.0.0.1 9000"
 
-run-av-receiver: av
+# 运行音视频接收端
+.PHONY: run-av-receiver
+run-av-receiver: $(AV_RECEIVER_EXE)
 	@echo "用法: $(AV_RECEIVER_EXE) <端口> <输出文件>"
 	@echo "示例: $(AV_RECEIVER_EXE) 9000 output.mp4"
 
-# ============================================================================
-# 测试说明
-# ============================================================================
-
+# 测试（在两个终端中运行）
 .PHONY: test
 test: all
 	@echo ""
 	@echo "=========================================="
-	@echo "基础版本测试："
-	@echo "  终端1: make run-receiver"
-	@echo "  终端2: make run-sender"
+	@echo "测试说明："
+	@echo "1. 在终端1中运行: make run-receiver"
+	@echo "2. 在终端2中运行: make run-sender"
 	@echo "=========================================="
 
+# 音视频测试说明
 .PHONY: test-av
 test-av: av
 	@echo ""
 	@echo "=========================================="
-	@echo "音视频版本测试（带FEC）："
-	@echo "  终端1: $(AV_RECEIVER_EXE) 9000 output.mp4"
-	@echo "  终端2: $(AV_SENDER_EXE) input.mp4 127.0.0.1 9000"
+	@echo "音视频测试说明："
+	@echo "1. 在终端1中运行: $(AV_RECEIVER_EXE) 9000 output.mp4"
+	@echo "2. 在终端2中运行: $(AV_SENDER_EXE) input.mp4 127.0.0.1 9000"
 	@echo "=========================================="
 
-.PHONY: test-av-base
-test-av-base: av-base
-	@echo ""
-	@echo "=========================================="
-	@echo "基础音视频版本测试（无FEC）："
-	@echo "  终端1: av_codec/build/av_receiver_demo 9000 output.mp4"
-	@echo "  终端2: av_codec/build/av_sender_demo input.mp4 127.0.0.1 9000"
-	@echo "=========================================="
-
-# ============================================================================
 # 帮助
-# ============================================================================
-
 .PHONY: help
 help:
-	@echo "RaptorQStream 编译系统"
+	@echo "可用目标："
 	@echo ""
-	@echo "模块结构:"
-	@echo "  av_codec/   - 音视频编解码 + 基础网络传输"
-	@echo "  pack/       - RaptorQ FEC 编码"
-	@echo "  network/    - UDP 网络传输"
-	@echo "  event_base/ - 事件循环"
+	@echo "  基础版本:"
+	@echo "    make all            - 编译基础版本（默认）"
+	@echo "    make sender         - 仅编译发送端"
+	@echo "    make receiver       - 仅编译接收端"
 	@echo ""
-	@echo "编译目标:"
-	@echo "  make all          - 编译基础版本"
-	@echo "  make av           - 编译带FEC的音视频版本"
-	@echo "  make av-base      - 编译基础音视频版本(无FEC)"
-	@echo "  make all-versions - 编译所有版本"
+	@echo "  音视频文件传输 (需要 FFmpeg):"
+	@echo "    make av             - 编译音视频版本"
+	@echo "    make av-sender      - 仅编译音视频发送端"
+	@echo "    make av-receiver    - 仅编译音视频接收端"
 	@echo ""
-	@echo "运行:"
-	@echo "  make run-sender     - 运行基础发送端"
-	@echo "  make run-receiver   - 运行基础接收端"
-	@echo "  make run-av-sender  - 显示音视频发送端用法"
-	@echo "  make run-av-receiver - 显示音视频接收端用法"
+	@echo "  视频流实时传输 (需要 FFmpeg + SDL2):"
+	@echo "    make stream         - 编译视频流版本"
+	@echo "    make stream-sender  - 仅编译视频流发送端"
+	@echo "    make stream-receiver - 仅编译视频流接收端"
 	@echo ""
-	@echo "测试说明:"
-	@echo "  make test         - 基础版本测试"
-	@echo "  make test-av      - 音视频+FEC版本测试"
-	@echo "  make test-av-base - 基础音视频版本测试"
-	@echo ""
-	@echo "其他:"
-	@echo "  make clean        - 清理构建"
-	@echo "  make distclean    - 深度清理"
-	@echo "  make rebuild-deps - 重建所有子模块"
-	@echo "  make help         - 显示此帮助"
+	@echo "  其他:"
+	@echo "    make all-versions   - 编译所有版本"
+	@echo "    make rebuild-deps   - 重新构建所有依赖"
+	@echo "    make clean          - 清理构建文件"
+	@echo "    make distclean      - 深度清理（包括子模块）"
+	@echo "    make help           - 显示此帮助"
 
-# ============================================================================
 # 单独编译目标
-# ============================================================================
-
-.PHONY: sender receiver av-sender av-receiver
+.PHONY: sender receiver av-sender av-receiver stream-sender stream-receiver
 sender: check-deps $(BUILD_DIR) $(SENDER_EXE)
 receiver: check-deps $(BUILD_DIR) $(RECEIVER_EXE)
 av-sender: check-deps check-ffmpeg $(BUILD_DIR) build-av-codec $(AV_SENDER_EXE)
 av-receiver: check-deps check-ffmpeg $(BUILD_DIR) build-av-codec $(AV_RECEIVER_EXE)
+stream-sender: check-deps check-ffmpeg check-sdl2 $(BUILD_DIR) build-stream-lib $(STREAM_SENDER_EXE)
+stream-receiver: check-deps check-ffmpeg check-sdl2 $(BUILD_DIR) build-stream-lib $(STREAM_RECEIVER_EXE)
